@@ -14,6 +14,13 @@ export async function createFaq(config, { client } = {}) {
   if (!chunks.length)
     throw new Error(`No .md or .txt notes found in ${config.notesDir}`);
   const suggestions = await loadSuggestions(config.notesDir);
+  return createFaqFromChunks(config, { client, files, chunks, suggestions });
+}
+
+export async function createFaqFromChunks(
+  config,
+  { client, files, chunks, suggestions = [], temporary = false } = {},
+) {
   const keyword = new KeywordIndex(chunks);
   const llm = client ?? createOpenRouter(config.openrouter);
 
@@ -24,10 +31,12 @@ export async function createFaq(config, { client } = {}) {
     embeddings = new EmbeddingIndex({
       client: llm,
       model,
-      cachePath: path.join(
-        config.cacheDir,
-        `embeddings-${model.replace(/[^\w.-]/g, "_")}.json`,
-      ),
+      cachePath: temporary
+        ? null
+        : path.join(
+            config.cacheDir,
+            `embeddings-${model.replace(/[^\w.-]/g, "_")}.json`,
+          ),
     });
     ready = embeddings
       .build(chunks)

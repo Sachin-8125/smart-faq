@@ -22,9 +22,9 @@ class ApiError extends Error {
   }
 }
 
-async function api(path, body, signal) {
+async function api(path, body, signal, method) {
   const res = await fetch(path, {
-    method: body === undefined ? "GET" : "POST",
+    method: method || (body === undefined ? "GET" : "POST"),
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: "same-origin",
@@ -42,17 +42,23 @@ async function api(path, body, signal) {
 }
 
 const el = {
-  login: $("#view-login"),
   app: $("#view-app"),
   fatal: $("#fatal"),
-  loginForm: $("#login-form"),
-  code: $("#code"),
-  loginError: $("#login-error"),
-  title: $("#title"),
   loaded: $("#loaded"),
-  signout: $("#signout"),
+  themeToggle: $("#theme-toggle"),
+  themeLabel: $("#theme-label"),
+  uploadRail: $(".upload-rail"),
+  sourceHint: $("#source-hint"),
+  files: $("#notes-files"),
+  fileLabel: $("#file-label"),
+  fileTypes: $("#file-types"),
+  uploadFiles: $("#upload-files"),
+  clearNotes: $("#clear-notes"),
+  uploadError: $("#upload-error"),
   q: $("#q"),
   go: $("#go"),
+  askLabel: $("#ask-label"),
+  askArrow: $("#ask-arrow"),
   count: $("#count"),
   suggestions: $("#suggestions"),
   modes: $("#modes"),
@@ -71,21 +77,29 @@ let lastQuestion = "";
 const mode = () =>
   document.querySelector('input[name="mode"]:checked')?.value || "keyword";
 
+function updateThemeControl() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  const action = dark ? "Switch to light theme" : "Switch to dark theme";
+  el.themeToggle.setAttribute("aria-label", action);
+  el.themeToggle.title = action;
+  el.themeLabel.textContent = dark ? "Light mode" : "Dark mode";
+}
 
 function showLogin(message = "") {
-  el.app.hidden = true;
-  el.login.hidden = false;
-  el.loginError.textContent = message;
-  el.code.value = "";
-  el.code.focus();
+  el.uploadError.textContent = message;
 }
 
 async function enter() {
   config = await api("/api/config");
   document.title = config.title;
-  el.title.textContent = config.title;
   const n = config.passageCount;
-  el.loaded.textContent = `Searching ${config.files.length} ${config.files.length === 1 ? "file" : "files"} (${config.files.join(", ")}), ${n} passages.`;
+  el.loaded.textContent = config.workspaceActive
+    ? `Searching ${config.files.length} ${config.files.length === 1 ? "file" : "files"} (${config.files.join(", ")}), ${n} passages.`
+    : "No notes loaded. Upload files to start.";
+  el.uploadRail.classList.toggle("is-loaded", config.workspaceActive);
+  el.sourceHint.textContent = config.workspaceActive
+    ? "Ready for this session"
+    : "Add notes to begin";
   el.q.maxLength = config.maxQuestion;
 
   el.suggestions.replaceChildren(
@@ -110,14 +124,17 @@ async function enter() {
     ),
   );
 
-  el.modes.hidden = !config.embeddingsConfigured;
-  el.compare.hidden = !config.embeddingsConfigured;
+  const canCompare = config.workspaceActive && config.embeddingsConfigured;
+  el.modes.hidden = !canCompare;
+  el.compare.hidden = !canCompare;
   syncModes();
   if (config.embeddingsConfigured && !config.modes.embeddings) pollModes(10);
 
-  el.login.hidden = true;
   el.app.hidden = false;
-  el.q.focus();
+  el.clearNotes.hidden = !config.workspaceActive;
+  el.q.disabled = !config.workspaceActive;
+  setBusy(false);
+  if (config.workspaceActive) el.q.focus();
 }
 
 function syncModes() {
@@ -198,11 +215,16 @@ function sourcesList(passages, cited = [], title) {
     h(
       "ol",
       { class: "sources" },
-      passages.map((p) => {
+      passages.map((p, i) => {
         const used = cited.includes(p.rank);
         return h(
           "li",
-          { id: `src-${p.rank}`, tabindex: "-1", class: used ? "used" : "" },
+          {
+            id: `src-${p.rank}`,
+            tabindex: "-1",
+            class: used ? "used" : "",
+            style: `--source-order:${i}`,
+          },
           h(
             "div",
             { class: "src-meta" },
@@ -281,7 +303,8 @@ function renderError(err, retry) {
 function setBusy(on) {
   busy = on;
   el.result.setAttribute("aria-busy", String(on));
-  el.go.textContent = on ? "Cancel" : "Ask";
+  el.askLabel.textContent = on ? "Cancel" : "Ask";
+  el.askArrow.hidden = on;
   el.go.disabled = !on && el.q.value.trim().length < 2;
 }
 
@@ -330,7 +353,7 @@ async function submit() {
         h("p", { class: "status" }, "Stopped. Ask again whenever you like."),
       );
     } else if (err.status === 401) {
-      showLogin("Your session ended. Enter the access code to continue.");
+      showLogin("Your session ended. Upload the notes again.");
     } else {
       renderError(err, submit);
     }
@@ -405,30 +428,85 @@ async function runCompare() {
   );
 }
 
-el.loginForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  el.loginError.textContent = "";
+el.uploadFiles.addEventListener("click", async () => {
+  el.uploadError.textContent = "";
+  if (!el.files.files.length) {
+    el.uploadError.textContent = "Choose at least one note to upload.";
+    return;
+  }
+  const files = [];
+  for (const file of el.files.files) {
+    if (!/\.(md|markdown|txt)$/i.test(file.name)) continue;
+    if (file.size > 1_000_000) {
+      el.uploadError.textContent = `${file.name} is larger than 1 MB.`;
+      return;
+    }
+    files.push({ name: file.name, text: await file.text() });
+  }
+  if (!files.length) {
+    el.uploadError.textContent = "Use .md, .markdown, or .txt files.";
+    return;
+  }
+  el.uploadFiles.disabled = true;
+  el.uploadFiles.textContent = "Loading…";
   try {
-    await api("/api/login", { code: el.code.value });
+    await api("/api/workspace", { files });
     await enter();
-    if (lastQuestion) submit();
+    el.result.replaceChildren();
   } catch (err) {
-    el.loginError.textContent = err.message;
-    el.code.select();
+    el.uploadError.textContent = err.message;
+  } finally {
+    el.uploadFiles.disabled = false;
+    el.uploadFiles.textContent = "Load notes";
   }
 });
 
-el.signout.addEventListener("click", async () => {
+el.files.addEventListener("change", () => {
+  const count = el.files.files.length;
+  el.uploadFiles.disabled = count === 0;
+  el.fileLabel.textContent =
+    count === 0
+      ? "Choose files"
+      : count === 1
+        ? el.files.files[0].name
+        : `${count} files selected`;
+  el.fileTypes.textContent = count ? "Ready to load" : "Markdown or text";
+  el.uploadError.textContent = "";
+});
+
+async function clearWorkspace() {
   try {
-    await api("/api/logout", {});
-  } catch {
-    /* already gone */
+    await api("/api/workspace", undefined, undefined, "DELETE");
+  } catch (err) {
+    el.uploadError.textContent = err.message;
+    return;
   }
   el.result.replaceChildren();
   el.q.value = "";
+  el.q.disabled = true;
+  el.clearNotes.hidden = true;
+  el.files.value = "";
+  el.uploadFiles.disabled = true;
+  el.fileLabel.textContent = "Choose files";
+  el.fileTypes.textContent = "Markdown or text";
   lastQuestion = "";
-  showLogin();
+  await enter();
+  el.uploadError.textContent = "";
+}
+
+el.clearNotes.addEventListener("click", clearWorkspace);
+el.themeToggle.addEventListener("click", () => {
+  const theme =
+    document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem("smart-faq-theme", theme);
+  } catch {
+    el.uploadError.textContent = "Theme preference could not be saved.";
+  }
+  updateThemeControl();
 });
+updateThemeControl();
 
 el.go.addEventListener("click", () => (busy ? controller?.abort() : submit()));
 el.q.addEventListener("input", updateCount);
@@ -461,9 +539,8 @@ el.compare.addEventListener("toggle", () => {
 
 (async function boot() {
   try {
-    const me = await api("/api/me");
-    if (me.authRequired && !me.authenticated) showLogin();
-    else await enter();
+    await api("/api/me");
+    await enter();
   } catch {
     el.fatal.hidden = false;
     el.fatal.textContent =

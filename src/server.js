@@ -2,7 +2,8 @@ import express from "express";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { createFaq } from "./faq.js";
+import { createFaqFromChunks } from "./faq.js";
+import { chunkDocument } from "./notes.js";
 import { createAuth } from "./auth.js";
 import { RateLimiter } from "./ratelimit.js";
 import { HttpError, fail } from "./errors.js";
@@ -39,8 +40,19 @@ function readMode(body) {
 }
 
 export async function createApp(config, { client } = {}) {
-  const faq = await createFaq(config, { client });
+  const faq = await createFaqFromChunks(config, {
+    client,
+    files: [],
+    chunks: [],
+  });
   const auth = createAuth(config);
+  const workspaces = new Map();
+  const workspaceSweeper = setInterval(() => {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [key, workspace] of workspaces)
+      if ((workspace.lastUsed ?? 0) < cutoff) workspaces.delete(key);
+  }, 60 * 1000);
+  workspaceSweeper.unref();
   const searchLimit = new RateLimiter({ limit: 60, windowMs: 60 * 1000 });
   const askLimit = new RateLimiter({ limit: 15, windowMs: 60 * 1000 });
   const ipLimit = new RateLimiter({ limit: 120, windowMs: 60 * 1000 });
@@ -71,22 +83,78 @@ export async function createApp(config, { client } = {}) {
     next();
   });
   api.use(auth.sameOrigin);
-  api.use(express.json({ limit: "8kb" }));
+  api.use(express.json({ limit: "2mb" }));
   api.use(auth.attach);
 
   api.get("/me", auth.me);
-  api.post("/login", auth.login);
-  api.post("/logout", auth.logout);
+  api.post("/logout", (req, res) => {
+    if (req.principal?.key) workspaces.delete(req.principal.key);
+    auth.logout(req, res);
+  });
+
+  api.post("/workspace", auth.require, async (req, res, next) => {
+    try {
+      const files = Array.isArray(req.body?.files) ? req.body.files : [];
+      if (!files.length)
+        return fail(res, 400, "no_files", "Choose at least one note to upload.");
+      if (files.length > 20)
+        return fail(res, 400, "too_many_files", "Upload up to 20 files.");
+
+      const chunks = [];
+      const names = [];
+      let totalChars = 0;
+      for (const input of files) {
+        if (typeof input?.name !== "string" || typeof input?.text !== "string")
+          return fail(res, 400, "bad_file", "Each file needs a name and text.");
+        const name = input.name.replace(/[/\\]/g, "_").slice(0, 120);
+        if (!/\.(md|markdown|txt)$/i.test(name))
+          continue;
+        totalChars += input.text.length;
+        if (totalChars > 1_000_000)
+          return fail(res, 413, "too_large", "Upload under 1 MB of text.");
+        names.push(name);
+        chunks.push(...chunkDocument(name, input.text));
+      }
+      if (!chunks.length)
+        return fail(res, 400, "unsupported_files", "Use .md, .markdown, or .txt files.");
+
+      const workspace = await createFaqFromChunks(config, {
+        client,
+        files: names,
+        chunks,
+        suggestions: [],
+        temporary: true,
+      });
+      workspace.lastUsed = Date.now();
+      workspaces.set(req.principal.key, workspace);
+      await workspace.ready;
+      res.json({
+        files: workspace.files,
+        passageCount: workspace.passageCount,
+        modes: workspace.modes(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.delete("/workspace", auth.require, (req, res) => {
+    workspaces.delete(req.principal.key);
+    res.json({ ok: true });
+  });
 
   api.get("/config", auth.require, (_req, res) => {
+    const workspace = workspaces.get(_req.principal.key);
+    const current = workspace ?? faq;
     res.json({
       title: config.appTitle,
-      files: faq.files,
-      passageCount: faq.passageCount,
-      suggestions: faq.suggestions,
+      files: current.files,
+      passageCount: current.passageCount,
+      suggestions: current.suggestions,
       maxQuestion: MAX_QUESTION,
-      modes: faq.modes(),
-      embeddingsConfigured: faq.embeddingsConfigured,
+      modes: current.modes(),
+      embeddingsConfigured: current.embeddingsConfigured,
+      workspaceActive: Boolean(workspace),
     });
   });
 
@@ -118,8 +186,12 @@ export async function createApp(config, { client } = {}) {
       try {
         const question = readQuestion(req.body);
         const mode = readMode(req.body);
+        const workspace = workspaces.get(req.principal.key);
+        if (!workspace)
+          return fail(res, 400, "no_workspace", "Upload notes before asking.");
+        workspace.lastUsed = Date.now();
         const t0 = Date.now();
-        const result = await faq.search(question, mode);
+        const result = await workspace.search(question, mode);
         log("search", {
           reqId: req.id,
           session: req.principal.id,
@@ -139,8 +211,12 @@ export async function createApp(config, { client } = {}) {
     try {
       const question = readQuestion(req.body);
       const mode = readMode(req.body);
+      const workspace = workspaces.get(req.principal.key);
+      if (!workspace)
+        return fail(res, 400, "no_workspace", "Upload notes before asking.");
+      workspace.lastUsed = Date.now();
       const t0 = Date.now();
-      const result = await faq.ask(question, mode);
+      const result = await workspace.ask(question, mode);
       log("ask", {
         reqId: req.id,
         session: req.principal.id,

@@ -1,21 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { loadNotes } from "../src/notes.js";
+import { chunkDocument } from "../src/notes.js";
 import { KeywordIndex, stem } from "../src/retrieval.js";
 import { parseAnswer, buildMessages } from "../src/grounding.js";
 import { RateLimiter } from "../src/ratelimit.js";
 import { createApp } from "../src/server.js";
+import { createFaqFromChunks } from "../src/faq.js";
 
 process.env.LOG = "off";
-const NOTES = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "notes",
+const index = new KeywordIndex(
+  chunkDocument(
+    "handbook.md",
+    `# Membership dues
+Membership dues are $25 per year.
+
+# Meetings
+The club meetings are held every Tuesday.
+
+# Joining
+No previous robotics experience is needed to join.
+
+# Starter kits
+Members may borrow an Arduino starter kit.
+
+# LiPo batteries
+Charge LiPo batteries only at the club charging station.
+
+# Travel to competitions
+Travel reimbursement covers approved travel costs.
+
+# Late payment
+Members should pay late dues within 30 days.
+
+# Leadership and voting
+Club officers are elected by member vote.`,
+  ),
 );
-const { chunks } = await loadNotes(NOTES);
-const index = new KeywordIndex(chunks);
 
 test("stemmer is consistent across forms", () => {
   assert.equal(stem("meetings"), stem("meeting"));
@@ -86,14 +110,47 @@ test("rate limiter blocks then recovers", () => {
   assert.ok(rl.take("a").ok);
 });
 
+test("temporary meaning-search embeddings are not written to disk", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "smart-faq-"));
+  const cacheDir = path.join(root, "cache");
+  try {
+    const workspace = await createFaqFromChunks(
+      {
+        topK: 4,
+        minSimilarity: 0.3,
+        cacheDir,
+        openrouter: {
+          apiKey: "x",
+          baseUrl: "http://unused",
+          model: "m",
+          embedModel: "test-model",
+        },
+      },
+      {
+        client: {
+          async embed(texts) {
+            return texts.map(() => [1, 0]);
+          },
+        },
+        files: ["private.md"],
+        chunks: chunkDocument("private.md", "# Policy\nTemporary note text."),
+        temporary: true,
+      },
+    );
+    await workspace.ready;
+    assert.equal(workspace.modes().embeddings, true);
+    assert.equal(existsSync(cacheDir), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 const config = {
   port: 0,
   host: "127.0.0.1",
   appTitle: "Test",
-  notesDir: NOTES,
+  notesDir: "unused",
   cacheDir: ".cache-test",
-  accessCode: "open-sesame-123",
-  authDisabled: false,
   cookieSecure: false,
   trustProxy: false,
   topK: 4,
@@ -131,24 +188,52 @@ const post = (p, body, cookie, headers = {}) =>
   });
 
 async function login() {
-  const res = await post("/api/login", { code: config.accessCode });
+  const res = await fetch(base + "/api/me");
   assert.equal(res.status, 200);
   return res.headers.get("set-cookie").split(";")[0];
 }
 
-test("api is closed without a session", async () => {
-  assert.equal(
-    (await post("/api/ask", { question: "How much are dues?" })).status,
-    401,
-  );
-  assert.equal((await fetch(base + "/api/config")).status, 401);
+test("public api creates a temporary session and requires an uploaded workspace", async () => {
+  const res = await post("/api/ask", { question: "How much are dues?" });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error.code, "no_workspace");
+  assert.match(res.headers.get("set-cookie"), /HttpOnly/i);
+  assert.equal((await fetch(base + "/api/config")).status, 200);
 });
 
-test("wrong code is rejected, right code sets an httpOnly cookie", async () => {
-  assert.equal((await post("/api/login", { code: "nope" })).status, 401);
-  const res = await post("/api/login", { code: config.accessCode });
+test("temporary session sets an httpOnly cookie", async () => {
+  const res = await fetch(base + "/api/me");
   assert.match(res.headers.get("set-cookie"), /HttpOnly/i);
   assert.match(res.headers.get("set-cookie"), /SameSite=Lax/i);
+});
+
+async function upload(cookie) {
+  return post(
+    "/api/workspace",
+    {
+      files: [
+        {
+          name: "handbook.md",
+          text: "# Membership dues\nMembership dues are $25 per term.\n\n# Late payment\nLate dues may be paid within 30 days.",
+        },
+      ],
+    },
+    cookie,
+  );
+}
+
+test("clearing removes uploaded notes from the session workspace", async () => {
+  const cookie = await login();
+  assert.equal((await upload(cookie)).status, 200);
+  let res = await fetch(base + "/api/config", { headers: { cookie } });
+  assert.equal((await res.json()).workspaceActive, true);
+  res = await fetch(base + "/api/workspace", {
+    method: "DELETE",
+    headers: { cookie },
+  });
+  assert.equal(res.status, 200);
+  res = await fetch(base + "/api/config", { headers: { cookie } });
+  assert.equal((await res.json()).workspaceActive, false);
 });
 
 test("cross-origin and non-JSON posts are blocked", async () => {
@@ -171,6 +256,7 @@ test("cross-origin and non-JSON posts are blocked", async () => {
 
 test("answerable question -> cited answer with source passages", async () => {
   const cookie = await login();
+  assert.equal((await upload(cookie)).status, 200);
   const res = await post(
     "/api/ask",
     { question: "How much are the dues?" },
@@ -185,6 +271,7 @@ test("answerable question -> cited answer with source passages", async () => {
 
 test("uncovered question -> declined without model call", async () => {
   const cookie = await login();
+  await upload(cookie);
   const data = await (
     await post("/api/ask", { question: "What's the Wi-Fi password?" }, cookie)
   ).json();
@@ -194,6 +281,7 @@ test("uncovered question -> declined without model call", async () => {
 
 test("model says NOT_IN_NOTES -> declined, nearest passages kept", async () => {
   const cookie = await login();
+  await upload(cookie);
   const data = await (
     await post(
       "/api/ask",
@@ -208,6 +296,7 @@ test("model says NOT_IN_NOTES -> declined, nearest passages kept", async () => {
 
 test("input validation and logout", async () => {
   const cookie = await login();
+  await upload(cookie);
   assert.equal((await post("/api/ask", { question: " " }, cookie)).status, 400);
   assert.equal(
     (await post("/api/ask", { question: "x".repeat(301) }, cookie)).status,
@@ -222,13 +311,6 @@ test("input validation and logout", async () => {
   assert.equal(
     (await post("/api/ask", { question: "How much are the dues?" }, cookie))
       .status,
-    401,
+    400,
   );
-});
-
-test("login throttles after repeated failures", async () => {
-  let last;
-  for (let i = 0; i < 8; i++)
-    last = await post("/api/login", { code: "wrong-" + i });
-  assert.equal(last.status, 429);
 });

@@ -4,7 +4,6 @@ import { createFaq } from "../src/faq.js";
 
 process.env.LOG = "off";
 const config = loadConfig();
-config.authDisabled = true; // not serving HTTP here
 validateConfig(config);
 
 const modeArg = process.argv.indexOf("--mode");

@@ -25,10 +25,12 @@ export class EmbeddingIndex {
 
   async build(chunks) {
     let cache = {};
-    try {
-      cache = JSON.parse(await readFile(this.cachePath, "utf8"));
-    } catch {
-      /* first run */
+    if (this.cachePath) {
+      try {
+        cache = JSON.parse(await readFile(this.cachePath, "utf8"));
+      } catch {
+        /* first run */
+      }
     }
     const keys = chunks.map((c) => this.key(c));
     const missing = chunks
@@ -43,7 +45,7 @@ export class EmbeddingIndex {
         cache[m.key] = vecs[j];
       });
     }
-    if (missing.length) {
+    if (missing.length && this.cachePath) {
       await mkdir(path.dirname(this.cachePath), { recursive: true });
       await writeFile(this.cachePath, JSON.stringify(cache));
     }

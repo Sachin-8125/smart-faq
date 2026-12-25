@@ -1,29 +1,20 @@
 # Smart FAQ
 
-Smart FAQ turns a folder of Markdown or plain-text notes into a searchable handbook. Readers ask a question in the browser, get a short answer with numbered citations, and can check the source passages. If no passage matches, the app declines the question without calling the chat model.
+Smart FAQ turns uploaded Markdown or plain-text notes into a temporary searchable handbook. Readers upload notes in the browser, ask questions, get short answers with numbered citations, and check the source passages. If no passage matches, the app declines the question without calling the chat model. Uploaded notes are held only for the browser session and are discarded after inactivity or when cleared.
 
 ## Run locally
 
 You'll need Node.js 22.9 or later for the npm startup scripts, npm, and an [OpenRouter API key](https://openrouter.ai/keys).
 
 1. From the project root, run `npm ci` to install dependencies.
-2. Copy [`.env.example`](./.env.example) to `.env`. Set `OPENROUTER_API_KEY` to your key and replace `ACCESS_CODE` with a private code of at least eight characters. For a keyword-only setup, leave `EMBED_MODEL` empty.
-3. Create a `notes` folder. No handbook is bundled, so add at least one note with text. For example, save this as `notes/club.md`:
+2. Copy [`.env.example`](./.env.example) to `.env`. Set `OPENROUTER_API_KEY` to your key. For a keyword-only setup, leave `EMBED_MODEL` empty.
+3. Run `npm start`, open <http://127.0.0.1:3000>, and upload one or more `.md`, `.markdown`, or `.txt` files. Ask a question, check the citations, and try a question outside the uploaded notes.
 
-   ```markdown
-   # Club handbook
+No sign-in or signup is required. A temporary session cookie isolates each workspace. Use **Clear notes** to remove uploaded files and their in-memory search index immediately.
 
-   ## Membership dues
-   Membership dues are $25 per year.
-   ```
+## Temporary workspaces
 
-4. Run `npm start`, open <http://127.0.0.1:3000>, and enter your access code. Ask **How much are membership dues?** Check the cited passage against `club.md`. Then try **Where do we park?** With only the example note, the app should decline rather than invent a parking policy.
-
-## Add your own notes
-
-Place `.md`, `.markdown`, or `.txt` files directly inside `notes/`. Use headings to separate topics: the app keeps the filename and section heading with each passage so readers can find the original. Restart the server after editing notes to rebuild the index.
-
-Files starting with `_` are excluded from search. To suggest questions in the browser, add `notes/_suggestions.txt` with one question per line; the app displays the first four nonblank lines.
+Each browser gets an isolated workspace. Uploaded text and meaning-search embeddings stay in memory, are not written to the app's local cache, and are removed when cleared or after 30 minutes without activity. Notes are still sent to OpenRouter for embedding (when enabled) and answer generation, so only upload material you can share with your configured provider.
 
 ## How search and answers work
 
@@ -43,16 +34,15 @@ Edit `.env` and restart the server to apply changes.
 
 | Setting | Purpose |
 | --- | --- |
-| `NOTES_DIR` | Folder to index; defaults to `notes`. |
+| `NOTES_DIR` | Folder used by the command-line evaluator; defaults to `notes`. The web app uses uploaded files. |
 | `APP_TITLE` | Browser app title; defaults to `Ask the handbook`. |
 | `OPENROUTER_MODEL` | Chat model; defaults to `openai/gpt-4o-mini`. |
 | `EMBED_MODEL` | Optional embedding model. The example uses `openai/text-embedding-3-small`; an empty value disables meaning search. |
 | `MIN_SIMILARITY` | Minimum score for a meaning-search match; defaults to `0.3`. |
 | `HOST` / `PORT` | Listening address and port; default to `127.0.0.1` and `3000`. |
-| `AUTH_DISABLED` | Set to `true` to skip the access code for local use. The server requires a loopback host in this mode. |
 
 ## Development and evaluation
 
 - `npm run dev` starts the server in Node's watch mode.
-- `npm test` runs the automated test suite. It reads `notes/` directly and expects specific handbook content. Without that folder the suite cannot start; the one-note quickstart is not a full test fixture.
+- `npm test` runs the automated test suite using an inline handbook fixture.
 - `npm run eval` runs the questions in [`eval/cases.json`](./eval/cases.json) against your notes and configured model. The supplied cases expect a robotics club handbook, so adapt the questions and expected answers to your notes first. To evaluate meaning search, set `EMBED_MODEL` and run `npm run eval -- --mode embeddings`. Live evaluations can incur API charges.

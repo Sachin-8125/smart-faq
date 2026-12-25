@@ -4,77 +4,126 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Ask the handbook</title>
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/styles.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <main>
-      <section id="view-login" hidden>
-        <h1>Ask the handbook</h1>
-        <p class="lede">Enter the access code to search the notes.</p>
-        <form id="login-form" autocomplete="on">
-          <label for="code">Access code</label>
-          <div class="row">
-            <input
-              id="code"
-              name="code"
-              type="password"
-              autocomplete="current-password"
-              required
-            />
-            <button type="submit" class="primary">Unlock</button>
-          </div>
-          <p id="login-error" class="error" role="alert"></p>
-        </form>
-      </section>
-
       <section id="view-app" hidden>
         <header class="top">
-          <h1 id="title">Ask the handbook</h1>
-          <button type="button" id="signout" class="link">Sign out</button>
+          <a class="brand" href="/" aria-label="Smart FAQ home">
+            <span class="brand-mark" aria-hidden="true">S</span>
+            <span>smart faq<span class="brand-period">.</span></span>
+          </a>
+          <div class="top-actions">
+            <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to dark theme" title="Switch to dark theme">
+              <span id="theme-icon" aria-hidden="true">
+                <svg class="icon-sun" viewBox="0 0 24 24" fill="none">
+                  <circle cx="12" cy="12" r="3.5" />
+                  <path d="M12 2.5v2M12 19.5v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2.5 12h2m15 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+                </svg>
+                <svg class="icon-moon" viewBox="0 0 24 24" fill="none">
+                  <path d="M19.2 15.7A8.3 8.3 0 0 1 8.3 4.8 8.5 8.5 0 1 0 19.2 15.7Z" />
+                </svg>
+              </span>
+              <span id="theme-label">Dark mode</span>
+            </button>
+          </div>
         </header>
-        <p id="loaded" class="meta"></p>
 
-        <form id="ask-form" autocomplete="off">
-          <label for="q" class="sr-only">Your question</label>
-          <div class="field">
-            <input
-              id="q"
-              type="text"
-              maxlength="300"
-              placeholder="Ask a question about the notes"
-              enterkeyhint="search"
-            />
-            <button type="button" id="go" class="primary">Ask</button>
+        <section class="intro">
+          <div class="intro-copy">
+            <p class="intro-note">A reading room for your own material</p>
+            <h1>Find the answer.<br />Keep the source in view.</h1>
+            <p class="intro-description">Search your notes, then follow every answer back to the passage it came from.</p>
           </div>
-          <div class="below">
-            <fieldset id="modes" hidden>
-              <legend>Search by</legend>
-              <label
-                ><input type="radio" name="mode" value="keyword" checked />
-                Keywords</label
-              >
-              <label
-                ><input
-                  type="radio"
-                  name="mode"
-                  value="embeddings"
-                  id="mode-emb" />
-                Meaning <span id="emb-note" class="meta"></span
-              ></label>
-            </fieldset>
-            <span id="count" class="meta" aria-live="polite"></span>
+          <div class="index-art" aria-hidden="true">
+            <span class="index-orbit orbit-outer"></span>
+            <span class="index-orbit orbit-inner"></span>
+            <div class="index-sheet sheet-back">
+              <span class="sheet-bar bar-wide"></span>
+              <span class="sheet-bar bar-short"></span>
+              <span class="sheet-bar bar-medium"></span>
+            </div>
+            <div class="index-sheet sheet-front">
+              <span class="sheet-index">02</span>
+              <span class="sheet-bar bar-wide"></span>
+              <span class="sheet-bar bar-medium"></span>
+              <span class="sheet-bar bar-short"></span>
+            </div>
+            <span class="index-pin"></span>
           </div>
-          <ul id="suggestions" class="suggestions"></ul>
-        </form>
+        </section>
 
-        <div id="result" aria-live="polite" aria-busy="false"></div>
+        <div class="workspace-grid">
+          <aside class="upload-rail">
+            <section id="upload-panel" class="upload-panel">
+              <div class="upload-heading">
+                <div>
+                  <h2>Sources</h2>
+                  <p id="source-hint" class="meta">Add notes to begin</p>
+                </div>
+              </div>
+              <input id="notes-files" type="file" accept=".md,.markdown,.txt,text/plain,text/markdown" multiple />
+              <label class="file-picker" for="notes-files">
+                <span id="file-label">Choose files</span>
+                <span id="file-types" class="file-types">Markdown or text</span>
+              </label>
+              <button type="button" id="upload-files" class="primary upload-action" disabled>Load notes</button>
+              <button type="button" id="clear-notes" class="clear-action" hidden>Clear notes</button>
+              <p class="privacy-note">Files clear after 30 minutes without activity.</p>
+              <p id="upload-error" class="error" role="alert"></p>
+            </section>
+            <div class="loaded-status">
+              <span class="status-dot" aria-hidden="true"></span>
+              <p id="loaded" class="meta"></p>
+            </div>
+          </aside>
 
-        <details id="compare" hidden>
-          <summary>Compare keyword and meaning search</summary>
-          <div id="compare-body"></div>
-        </details>
-      </section>
+          <section class="question-panel" aria-label="Ask about your notes">
+            <h2 class="section-label">Ask your notes</h2>
+            <form id="ask-form" autocomplete="off">
+              <label for="q" class="sr-only">Your question</label>
+              <div class="field">
+                <input
+                  id="q"
+                  type="text"
+                  maxlength="300"
+                  placeholder="What would you like to find?"
+                  enterkeyhint="search"
+                />
+                <button type="button" id="go" class="primary ask-action"><span id="ask-label">Ask</span><span id="ask-arrow" aria-hidden="true">↗</span></button>
+              </div>
+              <div class="below">
+                <fieldset id="modes" hidden>
+                  <legend>Search mode</legend>
+                  <label
+                    ><input type="radio" name="mode" value="keyword" checked />
+                    Keywords</label
+                  >
+                  <label
+                    ><input
+                      type="radio"
+                      name="mode"
+                      value="embeddings"
+                      id="mode-emb" />
+                    Meaning <span id="emb-note" class="meta"></span
+                  ></label>
+                </fieldset>
+                <span id="count" class="meta" aria-live="polite"></span>
+              </div>
+              <ul id="suggestions" class="suggestions"></ul>
+            </form>
+
+            <div id="result" aria-live="polite" aria-busy="false"></div>
+
+            <details id="compare" hidden>
+              <summary>Compare keyword and meaning search</summary>
+              <div id="compare-body"></div>
+            </details>
+          </section>
+        </div>
 
       <p id="fatal" class="error" role="alert" hidden></p>
     </main>

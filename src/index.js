@@ -11,10 +11,6 @@ try {
 }
 
 const { app, faq } = await createApp(config);
-if (config.authDisabled)
-  console.warn(
-    "WARNING: AUTH_DISABLED=true. Anyone who can reach this port can spend your API credit.",
-  );
 
 app.listen(config.port, config.host, () => {
   log("listening", {
